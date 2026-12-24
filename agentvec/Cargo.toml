@@ -1,0 +1,97 @@
+[package]
+name = "agentvec"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+license = "PostgreSQL"
+description = "Multi-level (HOT / WARM / COLD) segmented vector index access method for PostgreSQL"
+repository = "https://github.com/kr1nhw/AgentVector"
+homepage = "https://github.com/kr1nhw/AgentVector"
+documentation = "https://github.com/kr1nhw/AgentVector/blob/main/docs/agentvec.md"
+
+keywords = ["postgresql", "postgres", "vector", "ann", "index"]
+categories = ["database"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "pgrx_embed_agentvec"
+path = "./src/bin/pgrx_embed.rs"
+
+[build-dependencies]
+cc = "1"
+
+[features]
+default = ["pg17"]
+pg14 = ["pgrx/pg14", "pgrx-tests/pg14"]
+pg15 = ["pgrx/pg15", "pgrx-tests/pg15"]
+pg16 = ["pgrx/pg16", "pgrx-tests/pg16"]
+pg17 = ["pgrx/pg17", "pgrx-tests/pg17"]
+pg18 = ["pgrx/pg18", "pgrx-tests/pg18"]
+pg_test = []
+build_parallel = []
+# Build against Neon's PostgreSQL fork: `smgropen()` takes an extra
+# `relpersistence` argument and `FMGR_ABI_EXTRA` is "Neon Postgres" instead of
+# "PostgreSQL".  Enabling this implies `pgrx/unsafe-postgres`, because pgrx
+# otherwise refuses to compile against a non-vanilla ABI, and it *requires*
+# `pg_sys` to have been generated from the fork's `pg_config` (see
+# `cargo pgrx init --pg17 <neon pg_config>`) — otherwise the magic block cannot
+# match and the library fails to load.  `src/lib.rs` enforces that at build time.
+neon = ["pgrx/unsafe-postgres"]
+
+
+[lints.clippy]
+# Style lints carried over from the code base this crate was extracted from.
+# They are not correctness lints; the crate keeps clippy clean for everything
+# else so CI can run with -D warnings.
+missing_safety_doc = "allow"
+too_many_arguments = "allow"
+useless_vec = "allow"
+needless_return = "allow"
+needless_late_init = "allow"
+needless_range_loop = "allow"
+explicit_auto_deref = "allow"
+redundant_closure = "allow"
+redundant_field_names = "allow"
+type_complexity = "allow"
+question_mark = "allow"
+collapsible_if = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+field_reassign_with_default = "allow"
+unnecessary_unwrap = "allow"
+unnecessary_min_or_max = "allow"
+unnecessary_map_or = "allow"
+unnecessary_cast = "allow"
+new_without_default = "allow"
+map_flatten = "allow"
+manual_repeat_n = "allow"
+manual_contains = "allow"
+len_without_is_empty = "allow"
+deref_addrof = "allow"
+empty_line_after_doc_comments = "allow"
+doc_lazy_continuation = "allow"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = [
+    'cfg(pgrx_embed)',
+    'cfg(pg12)',
+] }
+
+[dependencies]
+half = "2.4"
+memoffset = "0.9.0"
+pgrx = "=0.16.1"
+rkyv = { version = "0.7.43", features = ["validation"] }
+simdeez = { version = "1.0.8" }
+rand = { version = "0.8", features = ["small_rng"] }
+agentvec_derive = { path = "agentvec_derive" }
+semver = "1.0.24"
+once_cell = "1.20.1"
+lru = "0.16.3"
+rayon = "1.10"
+
+[dev-dependencies]
+pgrx-tests = "=0.16.1"
+pgrx-pg-config = "=0.16.1"
+tempfile = "3.15.0"
