@@ -55,12 +55,13 @@ jobs:
           cargo pgrx test --no-default-features \
             --features "pg_test pg${{ matrix.pg }}" -- pg${{ matrix.pg }}
 
-  # Older majors the code still targets.  Non-blocking while they are being
-  # brought up, so a compile regression there is visible without gating main.
+  # Older majors the code still targets: compile-and-lint gates, so an API that
+  # does not exist there (a `RelFileNumber`, a vectored smgr read, an
+  # IndexAmRoutine field) is caught on the push that introduces it.  The runtime
+  # suites above run on 17 and 18, which is where the code is exercised.
   compat:
     name: pg${{ matrix.pg }} (compat)
     runs-on: ubuntu-22.04
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -74,18 +75,11 @@ jobs:
           pg-version: ${{ matrix.pg }}
           pgrx-version: ${{ env.PGRX_VERSION }}
 
-      - name: Build
+      - name: Clippy (all targets, warnings are errors)
         run: |
           cd agentvec
-          cargo build --no-default-features --features pg${{ matrix.pg }}
-
-      - name: pgrx tests
-        env:
-          RUST_TEST_THREADS: "1"
-        run: |
-          cd agentvec
-          cargo pgrx test --no-default-features \
-            --features "pg_test pg${{ matrix.pg }}" -- pg${{ matrix.pg }}
+          cargo clippy --all-targets --no-default-features \
+            --features "pg_test pg${{ matrix.pg }}" -- -D warnings
 
   # The acceptance + adversarial suite: AV-01..AV-30 and ATK-01..ATK-07, run
   # against a throwaway instance the script boots itself.

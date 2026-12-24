@@ -354,13 +354,18 @@ list. See [`TESTING.md`](TESTING.md).
 
 ## Compatibility
 
-| PostgreSQL | Status |
+| PostgreSQL | CI |
 | --- | --- |
-| 18 | supported — gated in CI (clippy + `cargo pgrx test`) |
-| 17 | supported — gated in CI (clippy + `cargo pgrx test` + the acceptance gates) |
-| 16 | compiles and tests in CI's non-blocking `compat` job |
-| 15 | compiles and tests in CI's non-blocking `compat` job |
-| 14 | compiles and tests in CI's non-blocking `compat` job; no `ReadStream` prefetch path |
+| 18 | clippy `-D warnings` + `cargo pgrx test` |
+| 17 | clippy `-D warnings` + `cargo pgrx test` + the acceptance gate suite |
+| 16 | clippy `-D warnings`, all targets (compile gate) |
+| 15 | clippy `-D warnings`, all targets (compile gate) |
+| 14 | clippy `-D warnings`, all targets (compile gate); no `ReadStream` prefetch path |
+
+The 14–16 cells are compile gates: they catch an API that does not exist on
+those majors (PostgreSQL 16 introduced `RelFileNumber`/`RelFileLocator` and
+`smgrreadv` is 17+, for example — both are handled in
+`access_method/pg_compat.rs`), while the runtime suites run on 17 and 18.
 
 Two build targets, described in [Two build targets: portable and
 Neon](#two-build-targets-portable-and-neon): **portable** (vanilla PostgreSQL

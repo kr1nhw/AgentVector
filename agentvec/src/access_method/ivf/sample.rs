@@ -344,7 +344,7 @@ impl Reservoir {
         }
         if !sample.rows.is_empty() {
             let bytes = sample.rows.len() * std::mem::size_of::<f32>();
-            unsafe { pg_sys::BufFileWrite(file, sample.rows.as_ptr().cast(), bytes) };
+            unsafe { pg_sys::BufFileWrite(file, sample.rows.as_ptr().cast_mut().cast(), bytes) };
         }
         let rows = sample.len();
         // Free the in-memory rows as soon as the temp file owns them.
@@ -425,7 +425,7 @@ impl Reservoir {
             Storage::File { file, rows } => match action {
                 Push::Append => {
                     // Rows arrive in order while filling: append sequentially.
-                    unsafe { pg_sys::BufFileWrite(*file, row.as_ptr().cast(), bytes) };
+                    unsafe { pg_sys::BufFileWrite(*file, row.as_ptr().cast_mut().cast(), bytes) };
                     *rows += 1;
                 }
                 Push::Replace(slot) => {
@@ -433,7 +433,7 @@ impl Reservoir {
                     if unsafe { pg_sys::BufFileSeek(*file, 0, offset, SEEK_SET) } != 0 {
                         error!("ivf: seeking in the training-sample temp file failed");
                     }
-                    unsafe { pg_sys::BufFileWrite(*file, row.as_ptr().cast(), bytes) };
+                    unsafe { pg_sys::BufFileWrite(*file, row.as_ptr().cast_mut().cast(), bytes) };
                 }
                 Push::Skip => {}
             },

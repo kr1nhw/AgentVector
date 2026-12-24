@@ -48,6 +48,23 @@ extern "C" {}
 pub mod access_method;
 mod util;
 
+/// The server's fmgr ABI marker (`FMGR_ABI_EXTRA` in `pg_config_manual.h`).
+///
+/// A fork can change it (Neon's is "Neon Postgres") and pgrx embeds it in the
+/// magic block.  PostgreSQL 14 predates the macro, and pgrx's `pg14` bindings
+/// carry no such constant: on that major the ABI is the stock one by
+/// construction, which is what the literal says.
+#[cfg(any(feature = "pg15", feature = "pg16", feature = "pg17", feature = "pg18"))]
+const fn fmgr_abi_extra() -> &'static core::ffi::CStr {
+    pgrx::pg_sys::FMGR_ABI_EXTRA
+}
+
+/// See the `pg15`+ arm of this function.
+#[cfg(feature = "pg14")]
+const fn fmgr_abi_extra() -> &'static core::ffi::CStr {
+    c"PostgreSQL"
+}
+
 // ---------------------------------------------------------------------------
 // ABI ("magic block") guard
 // ---------------------------------------------------------------------------
@@ -93,7 +110,7 @@ const _: () =
             None => "Neon Postgres",
         };
         assert!(
-        abi_eq(::pgrx::pg_sys::FMGR_ABI_EXTRA.to_bytes(), EXPECTED.as_bytes()),
+        abi_eq(fmgr_abi_extra().to_bytes(), EXPECTED.as_bytes()),
         "agentvec: the neon feature targets Neon's ABI, but pg_sys was generated from other \
          PostgreSQL headers. Generate the bindings from the fork and rebuild: \"cargo pgrx init \
          --pg17 <neon pg_config>\". Otherwise the .so loads nowhere: \"magic block mismatch\" on \
@@ -114,7 +131,7 @@ const _: () =
             None => "PostgreSQL",
         };
         assert!(
-        abi_eq(::pgrx::pg_sys::FMGR_ABI_EXTRA.to_bytes(), EXPECTED.as_bytes()),
+        abi_eq(fmgr_abi_extra().to_bytes(), EXPECTED.as_bytes()),
         "agentvec: pg_sys was generated from a PostgreSQL fork, but this build targets vanilla \
          PostgreSQL (the neon feature is off). Build for that fork with --features neon, or set \
          AGENTVEC_EXPECT_ABI to the fork's FMGR_ABI_EXTRA, then rebuild. Otherwise the .so loads \
@@ -174,7 +191,7 @@ fn agentvec_build_info() -> TableIterator<
         .flatten()
         .unwrap_or(0);
     let same_major = server / 10000 == built_for / 10000;
-    let abi = pgrx::pg_sys::FMGR_ABI_EXTRA.to_string_lossy().into_owned();
+    let abi = fmgr_abi_extra().to_string_lossy().into_owned();
     let rows = vec![
         (
             "version".to_string(),
@@ -198,7 +215,7 @@ fn agentvec_build_info() -> TableIterator<
         (
             "abi".to_string(),
             abi.clone(),
-            if pgrx::pg_sys::FMGR_ABI_EXTRA.to_bytes() == b"PostgreSQL" {
+            if fmgr_abi_extra().to_bytes() == b"PostgreSQL" {
                 "vanilla".to_string()
             } else {
                 "fork".to_string()

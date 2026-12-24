@@ -144,7 +144,7 @@ fn pool_from_directory(directory: &AgentVecDirectory) -> Vec<HotSegment> {
 
 struct CachedPool {
     relid: pg_sys::Oid,
-    rel_number: pg_sys::RelFileNumber,
+    rel_number: crate::access_method::pg_compat::RelFileNumber,
     directory_pointer: ItemPointer,
     segments: Vec<HotSegment>,
     local_pending: Vec<u64>,
@@ -169,7 +169,7 @@ unsafe fn resolve_hot_pool(
     options: &TSVAgentVecOptions,
 ) -> Vec<HotSegment> {
     let relid = index.oid();
-    let rel_number = (*index.as_ptr()).rd_locator.relNumber;
+    let rel_number = crate::access_method::pg_compat::rel_file_number(index.as_ptr());
     let pointer = meta
         .get_directory_pointer()
         .unwrap_or_else(ItemPointer::new_invalid);

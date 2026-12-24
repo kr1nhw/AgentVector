@@ -741,18 +741,7 @@ impl<'a> IvfEntryReader<'a> {
             let rel = self.index.as_ptr();
             let reln = (*rel).rd_smgr;
             let reln = if reln.is_null() {
-                #[cfg(feature = "neon")]
-                {
-                    pg_sys::smgropen(
-                        (*rel).rd_locator,
-                        (*rel).rd_backend,
-                        (*(*rel).rd_rel).relpersistence,
-                    )
-                }
-                #[cfg(not(feature = "neon"))]
-                {
-                    pg_sys::smgropen((*rel).rd_locator, (*rel).rd_backend)
-                }
+                crate::access_method::pg_compat::smgropen_relation(rel)
             } else {
                 reln
             };
@@ -777,13 +766,31 @@ impl<'a> IvfEntryReader<'a> {
                 for (i, slot) in ptrs[..chunk].iter_mut().enumerate() {
                     *slot = base.add((off + i) * blksz) as *mut std::os::raw::c_void;
                 }
-                pg_sys::smgrreadv(
-                    reln,
-                    pg_sys::ForkNumber::MAIN_FORKNUM,
-                    start_page + off as BlockNumber,
-                    ptrs.as_mut_ptr(),
-                    chunk as BlockNumber,
-                );
+                // Vectored smgr reads exist from PostgreSQL 17 on.  Older
+                // majors read the same pages one call per block, through
+                // `smgr_read_block`, into the same scratch slots, so the rest of
+                // the burst path is unchanged.
+                #[cfg(any(feature = "pg17", feature = "pg18"))]
+                {
+                    pg_sys::smgrreadv(
+                        reln,
+                        pg_sys::ForkNumber::MAIN_FORKNUM,
+                        start_page + off as BlockNumber,
+                        ptrs.as_mut_ptr(),
+                        chunk as BlockNumber,
+                    );
+                }
+                #[cfg(not(any(feature = "pg17", feature = "pg18")))]
+                {
+                    for (i, slot) in ptrs[..chunk].iter().enumerate() {
+                        crate::access_method::pg_compat::smgr_read_block(
+                            reln,
+                            pg_sys::ForkNumber::MAIN_FORKNUM,
+                            start_page + off as BlockNumber + i as BlockNumber,
+                            *slot,
+                        );
+                    }
+                }
                 off += chunk;
             }
 

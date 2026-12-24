@@ -82,6 +82,23 @@ docs/                            reference and design documents
   `--features pg17,neon`; `src/lib.rs` asserts the ABI at build time so a
   mismatched artifact cannot be produced silently.
 
+## Older majors
+
+The crate builds for PostgreSQL 14-18, and the API differences that matter live
+in one place, `agentvec/src/access_method/pg_compat.rs`:
+
+* `RelFileNumber` / `RelFileLocator` (PostgreSQL 16) vs `RelFileNode` (15 and
+  older) — the per-relation file number the caches key on;
+* `smgropen()`'s extra `relpersistence` argument and vectored `smgrreadv`
+  (both PostgreSQL 17, and Neon's fork);
+* `smgrread`'s buffer type (`char *` before 16, `void *` from 16) and
+  `BufFileWrite`'s (`void *` before 16, `const void *` from 16);
+* `FMGR_ABI_EXTRA` (absent on 14).
+
+When you add a `pg_sys` call, check it exists on the oldest major in the CI
+`compat` matrix — `cargo clippy --all-targets --no-default-features --features
+"pg_test pg14"` is that check.
+
 ## Debugging
 
 ```sql

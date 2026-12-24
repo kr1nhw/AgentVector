@@ -23,6 +23,7 @@ pub mod hnswsq;
 pub mod ivf;
 mod neon_build;
 mod node;
+pub mod pg_compat;
 pub mod pg_vector;
 mod quantization;
 pub mod stats;

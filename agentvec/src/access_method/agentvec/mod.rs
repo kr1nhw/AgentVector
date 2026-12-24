@@ -96,7 +96,12 @@ fn agentvec_amhandler(_fcinfo: pg_sys::FunctionCallInfo) -> PgBox<pg_sys::IndexA
     // (amestimateparallelscan / aminitparallelscan / amparallelrescan) are not
     // implemented yet, so the AM must not advertise support.
     amroutine.amcanparallel = false;
-    amroutine.amcanbuildparallel = false;
+    // `amcanbuildparallel` is a PostgreSQL 17 field; earlier majors have no such
+    // member, and this access method does not build in parallel either way.
+    #[cfg(any(feature = "pg17", feature = "pg18"))]
+    {
+        amroutine.amcanbuildparallel = false;
+    }
     amroutine.amcaninclude = false;
     // WARM/COLD builds (Phase 3) train centroids from a bounded sample, which
     // is what maintenance_work_mem bounds.

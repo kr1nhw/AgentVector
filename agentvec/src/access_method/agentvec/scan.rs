@@ -47,7 +47,12 @@ const MAX_CENTROID_CACHE_ENTRIES: usize = 256;
 /// Cache key for `External` IVF segments: `(index_oid, rel_file_number, segment_id, centroid_pointer)`
 /// so `REINDEX`/`TRUNCATE` (`rel_file_number` change) and block reclamation
 /// (`segment_id` monotonic) can never collide (`AV-28c`).
-type CentroidCacheKey = (pg_sys::Oid, pg_sys::RelFileNumber, u64, ItemPointer);
+type CentroidCacheKey = (
+    pg_sys::Oid,
+    crate::access_method::pg_compat::RelFileNumber,
+    u64,
+    ItemPointer,
+);
 
 struct CentroidCacheState {
     entries: Vec<(CentroidCacheKey, Arc<IvfCentroidPage>, usize)>,
@@ -65,7 +70,12 @@ impl CentroidCacheState {
 
 /// Cache key for immutable `Owned` `IvfRaBitQ` segments:
 /// `(index_oid, rel_file_number, segment_id, code_root_block)`.
-type OwnedIvfCacheKey = (pg_sys::Oid, pg_sys::RelFileNumber, u64, pg_sys::BlockNumber);
+type OwnedIvfCacheKey = (
+    pg_sys::Oid,
+    crate::access_method::pg_compat::RelFileNumber,
+    u64,
+    pg_sys::BlockNumber,
+);
 
 /// Pre-parsed metadata for an immutable `Owned` `IvfRaBitQ` segment.
 ///
@@ -198,7 +208,7 @@ unsafe fn load_owned_ivf_cached(
     segment_id: u64,
     base: pg_sys::BlockNumber,
 ) -> Option<Arc<CachedOwnedIvfSegment>> {
-    let rel_number = (*index.as_ptr()).rd_locator.relNumber;
+    let rel_number = crate::access_method::pg_compat::rel_file_number(index.as_ptr());
     let key: OwnedIvfCacheKey = (index.oid(), rel_number, segment_id, base);
     let max_bytes = (CENTROID_CACHE_MB.get().max(1) as usize).saturating_mul(1024 * 1024);
 
@@ -243,7 +253,7 @@ unsafe fn load_centroids_cached(
     segment_id: u64,
     centroid_pointer: ItemPointer,
 ) -> Arc<IvfCentroidPage> {
-    let rel_number = (*index.as_ptr()).rd_locator.relNumber;
+    let rel_number = crate::access_method::pg_compat::rel_file_number(index.as_ptr());
     let key: CentroidCacheKey = (index.oid(), rel_number, segment_id, centroid_pointer);
     let max_bytes = (CENTROID_CACHE_MB.get().max(1) as usize).saturating_mul(1024 * 1024);
 
