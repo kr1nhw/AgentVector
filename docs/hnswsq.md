@@ -262,7 +262,7 @@ distances, a caller-owned scratch instead of reset contexts, and the SQ8
 calibration chain written before the parallel phase).
 
 Measured builds, **release builds**, `m=16`, `ef_construction=64`, on
-121.37.117.106 (32 vCPU, PG 17.11, 1M BIGANN dim 128, mwm 8GB, 4 workers):
+<host> (32 vCPU, PG 17.11, 1M BIGANN dim 128, mwm 8GB, 4 workers):
 
 | config | build s | size B/vec | qms ef10/40/160/640 | ins rows/s |
 |---|---|---|---|---|

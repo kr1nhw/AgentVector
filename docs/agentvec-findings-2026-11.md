@@ -19,7 +19,7 @@ experiment, what each one actually is, and what was done about it.
 | 4 | "1-bit RaBitQ has poor recall" | **misattributed**: the loss is IVF list coverage, not 1-bit precision |
 
 Reproduce scripts and logs from the session live in `target/tmp/` (git-ignored)
-and `root@119.3.235.35:/data/lab/` (`c13*.sh`, `rss*.sh`, `memsweep*.sh`).
+and `root@<bench-host>:/data/lab/` (`c13*.sh`, `rss*.sh`, `memsweep*.sh`).
 
 ---
 

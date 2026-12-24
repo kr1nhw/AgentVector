@@ -17,12 +17,12 @@ Hosts (fixed by the team):
 
 | role | host | shape | what it is for |
 |---|---|---|---|
-| development / correctness | `root@116.204.102.142` (`pgvector-arm`) | 16 c, 60 GB | vanilla PostgreSQL 17.11 at `/data1/pg17`, cluster `/data1/pgdata` (port 5432, socket `/tmp`), built from `/data1/av-vamana`; `cargo pgrx test pg17` |
-| benchmark | `root@119.3.235.35` (`bms-a9af`) | 48 c, 187 GB | datasets under `/data`; **a single-node k3s cluster running a Neon fork ("lakeon")** — PostgreSQL exists only inside ephemeral `compute-db-*` pods |
+| development / correctness | `pgvector-arm` (a development host) | 16 c, 60 GB | vanilla PostgreSQL 17.11 at `/data1/pg17`, cluster `/data1/pgdata` (port 5432, socket `/tmp`), built from `/data1/av-vamana`; `cargo pgrx test pg17` |
+| benchmark | the `bms-a9af` bench host | 48 c, 187 GB | datasets under `/data`; **a single-node k3s cluster running a Neon fork ("lakeon")** — PostgreSQL exists only inside ephemeral `compute-db-*` pods |
 
 ### 1.1 What the bench host actually is (it is not a bare-metal PostgreSQL box)
 
-An inventory of 119.3.235.35 invalidated the obvious plan, so it is recorded here:
+An inventory of <bench-host> invalidated the obvious plan, so it is recorded here:
 
 * **No host-side PostgreSQL.** `psql`, `pg_config`, `postgres`, `pg_ctl`, `initdb` are all
   absent (`rpm -qa | grep postgres` is empty). A "cluster" is a `compute-db-*` pod created
@@ -30,7 +30,7 @@ An inventory of 119.3.235.35 invalidated the obvious plan, so it is recorded her
   `compute_ctl`: data dir `/var/db/postgres/compute`, **port 55433**, superuser
   `cloud_admin`, PostgreSQL 17.5 in image `lakeon-compute-v17` (tag `c16`); pod create
   ≈ 8 s. Clients connect directly (`psql -h <pod-ip> -p 55433 -U cloud_admin`) or through
-  the lakeon proxy at `192.168.0.100:4432`.
+  the lakeon proxy at `<proxy-ip>:4432`.
 * **Extensions are baked into the image**, not installed at run time. `/data/extbuild/`
   builds `agentvec-0.1.0.so` (AMs `agentvec`, `hnswsq`, `ivf`, `ivfrq`, `diskann`) from
   `/data/pgvectorscale-src-new/pgvectorscale` with pgrx 0.16.1 (features

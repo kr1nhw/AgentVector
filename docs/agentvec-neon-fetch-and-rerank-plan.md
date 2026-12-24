@@ -27,7 +27,7 @@ Measurements across two Lakebase Neon-on-k3s deployments isolate why `agentvec` 
 3. **Single-Core Saturation & Build Throughput (`docs/agentvec-cohere-matrix-2026-12.md`)**:
    - On 1M Cohere 768-d (`ivf_lists = 1000`, `ivf_probes = 64`, recall@100 = `0.9835`), each query consumes **26–28 ms of CPU**. A `1cu` pod (`cfs_quota_us = 100000`) throttles on 97% of periods at 8 clients (`p50 = 200.4 ms`), while throughput saturates at `4cu` (`255 QPS` @ `4cu` vs `246 QPS` @ `8cu`) because LFC/Pageserver I/O and lock contention take over.
    - Bulk `CREATE INDEX ... USING agentvec` (`ivf::build::build_embedded_region`) runs two single-backend `IndexBuildHeapScan` passes (~0.71 cores utilized on a `4cu` pod, `540.6 s` for 1M rows).
-   - Inspecting `bms-a9af` (`119.3.235.35`) further revealed why earlier `10M` attempts (`sh-10m`, `cohere10m-768`) failed: `database_instances.storage_limit_gb` defaulted to `10` GB (while `10M * 768 * 4 B` is `30.7 GB` raw + ~`35 GB` heap), and loading through the connection proxy (`:4432`) hit a TCP idle/session drop after `1h23m` (`fill-10m-v2.log`), whereas commit `4cfd3a0` (`AV-27a`) already bounded Pass-2 IVF build memory to `0.5 * maintenance_work_mem` so `8cu` (`16 GiB`) pods no longer OOM during `CREATE INDEX`.
+   - Inspecting `bms-a9af` (`<bench-host>`) further revealed why earlier `10M` attempts (`sh-10m`, `cohere10m-768`) failed: `database_instances.storage_limit_gb` defaulted to `10` GB (while `10M * 768 * 4 B` is `30.7 GB` raw + ~`35 GB` heap), and loading through the connection proxy (`:4432`) hit a TCP idle/session drop after `1h23m` (`fill-10m-v2.log`), whereas commit `4cfd3a0` (`AV-27a`) already bounded Pass-2 IVF build memory to `0.5 * maintenance_work_mem` so `8cu` (`16 GiB`) pods no longer OOM during `CREATE INDEX`.
 
 ---
 
@@ -95,7 +95,7 @@ Compare against Milvus/Knowhere (`Knowhere ThreadPool` per-segment list task sch
 
 ---
 
-## 3. Neon Storage Fetch Audit & Tuning Plan (`/Users/kangrui/Documents/GitHub/neon`)
+## 3. Neon Storage Fetch Audit & Tuning Plan (`a Neon checkout`)
 
 ### 3.1 Six Root Causes Identified in Neon Compute & Pageserver Code
 

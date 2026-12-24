@@ -17,7 +17,7 @@ new compute image. Everything below was measured on the bench host, not on the d
 
 | item | value |
 |---|---|
-| host | `bms-a9af` (119.3.235.35), 48 cores / 187 GB, single-node k3s "lakeon" (Neon fork) |
+| host | `bms-a9af` (<bench-host>), 48 cores / 187 GB, single-node k3s "lakeon" (Neon fork) |
 | compute image | `lakeon-compute-v17:av1` — `neon-compute-v17:local` + the extension below (`LAKEON_COMPUTE_IMAGE` patched; revert to `c18` with one `kubectl patch cm`) |
 | extension | `agentvec-0.1.0.so` built from `agentvec-vamana-only @ 4a13176`, md5 `02c180fc385aeae77bcd3b402eb5cda6`, ABI `Neon Postgres`; verified in-pod by md5. Previous image (`c18`) shipped md5 `c430ee296de42044e65b003089d7662d` |
 | database | PG 17.5 in `compute-db-*` pods, port 55433; the pod's `shared_buffers` is 8 / 64 / 256 / 512 MB at 0.25 / 1 / 4 / 8 CU |
