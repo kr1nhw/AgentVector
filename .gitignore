@@ -1,0 +1,25 @@
+# Rust build artifacts
+target/
+target-neon/
+**/*.rs.bk
+
+# Local cargo home used for offline/hermetic builds
+.cargo-home/
+
+# pgrx
+.pgrx-home/
+
+# Python test environment
+.venv/
+__pycache__/
+*.pyc
+
+# Editor / OS noise
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Test scratch
+/tmp/
+*.log

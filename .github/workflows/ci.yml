@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PGRX_VERSION: 0.16.1
+  PGVECTOR_VERSION: 0.8.1
+
+jobs:
+  test:
+    name: pg${{ matrix.pg }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [17, 18, 16, 15, 14]
+        include:
+          - pg: 17
+            runs_on: ubuntu-22.04
+            arch: amd64
+          - pg: 18
+            runs_on: ubuntu-22.04
+            arch: amd64
+          - pg: 16
+            runs_on: ubuntu-22.04
+            arch: amd64
+          - pg: 15
+            runs_on: ubuntu-22.04
+            arch: amd64
+          - pg: 14
+            runs_on: ubuntu-22.04
+            arch: amd64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL ${{ matrix.pg }}, its server headers and pgvector
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates lsb-release gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          sudo sh -c "echo \"deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
+            https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main\" \
+            > /etc/apt/sources.list.d/pgdg.list"
+          sudo apt-get update
+          sudo apt-get install -y \
+            postgresql-${{ matrix.pg }} \
+            postgresql-server-dev-${{ matrix.pg }} \
+            postgresql-${{ matrix.pg }}-pgvector \
+            build-essential pkg-config libssl-dev clang
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.arch }}-cargo-pg${{ matrix.pg }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Install cargo-pgrx ${{ env.PGRX_VERSION }}
+        run: |
+          if ! command -v cargo-pgrx >/dev/null || ! cargo pgrx --version | grep -q "$PGRX_VERSION"; then
+            cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
+          fi
+          cargo pgrx init --pg${{ matrix.pg }} /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+        continue-on-error: true
+
+      - name: Clippy
+        run: |
+          cargo clippy --all-targets --no-default-features \
+            --features "pg_test pg${{ matrix.pg }}" -- -D warnings
+
+      - name: pgrx tests
+        env:
+          # pgrx initialises its postgres backend from the libtest main thread,
+          # and the vacuum-lifecycle tests need their deleted rows globally dead.
+          RUST_TEST_THREADS: "1"
+        run: |
+          cargo pgrx test --no-default-features \
+            --features "pg_test pg${{ matrix.pg }}" -- pg${{ matrix.pg }}
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint shell scripts
+        run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck
+          find . -name '*.sh' -not -path './target/*' -exec shellcheck '{}' +
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every relative Markdown link resolves
+        run: |
+          python3 - <<'PY'
+          import os, re, sys, urllib.parse
+          bad = []
+          for root, _dirs, files in os.walk('.'):
+              if any(part in root for part in ('target', '.git', '.cargo-home')):
+                  continue
+              for fn in files:
+                  if not fn.endswith('.md'):
+                      continue
+                  path = os.path.join(root, fn)
+                  text = open(path, encoding='utf-8', errors='replace').read()
+                  for label, link in re.findall(r'\[([^\]]*)\]\(([^)]+)\)', text):
+                      if link.startswith(('http://', 'https://', '#', 'mailto:')):
+                          continue
+                      target = urllib.parse.unquote(link.split('#')[0])
+                      if not target:
+                          continue
+                      resolved = os.path.normpath(os.path.join(root, target))
+                      if not os.path.exists(resolved):
+                          bad.append(f'{path}: link target not found: {link}')
+          print('\n'.join(bad))
+          sys.exit(1 if bad else 0)
+          PY

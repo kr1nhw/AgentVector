@@ -1,0 +1,19 @@
+AgentVector
+===========
+
+This product is licensed under the PostgreSQL License (see LICENSE).
+
+It is derived from the agentvec access method of pgvectorscale,
+Copyright (c) 2024-2026 Timescale, Inc., which is licensed under the
+PostgreSQL License; and it interoperates with pgvector,
+Copyright (c) 2021-2026 Andrew Kane, also licensed under the PostgreSQL
+License.
+
+The `agentvec` access method, its segment directory, router, scan and
+consolidation machinery originate in pgvectorscale's agentvec branch.  The
+`hnswsq` and `ivf` engines it builds on originate in pgvectorscale's hnswsq
+and ivf branches.  All of that code is PostgreSQL-licensed, so this repository
+carries the same license, with this notice recording the provenance.
+
+Names of the original projects are used only to describe their origin and
+do not imply endorsement.

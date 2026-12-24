@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Design and audit documents
+    url: https://github.com/kr1nhw/AgentVector/tree/main/docs
+    about: The reference, design records and the production audit are in docs/.

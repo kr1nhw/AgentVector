@@ -1,0 +1,41 @@
+name: Bug report
+description: Something went wrong with the agentvec access method
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: The failing SQL, the observed behaviour, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: build-info
+    attributes:
+      label: Build info
+      description: Output of `SELECT * FROM agentvec_build_info();` and `SELECT version();`
+      render: sql
+  - type: textarea
+    id: ddl
+    attributes:
+      label: Index DDL
+      description: |
+        The table and index definitions, including every `WITH (...)` reloption,
+        and the output of `SELECT * FROM agentvec_index_info('your_index');`.
+      render: sql
+  - type: textarea
+    id: plan
+    attributes:
+      label: Query plan
+      description: "`EXPLAIN (ANALYZE, BUFFERS)` of the query"
+      render: sql
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log
+      description: Any ERROR/WARNING/DETAIL lines from the PostgreSQL log around the failure.
+  - type: input
+    id: settings
+    attributes:
+      label: Relevant settings
+      description: "`maintenance_work_mem`, `work_mem`, and any `agentvec.*` / `hnswsq.*` GUCs you changed"
