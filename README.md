@@ -70,7 +70,8 @@ not thousands.
 ### From source
 
 Requirements: PostgreSQL 14–18 with server headers, [pgvector](https://github.com/pgvector/pgvector)
-0.7+, Rust 1.85+, and `cargo-pgrx` at the version pinned by this crate (`0.16.1`).
+(developed and tested against 0.8.6), a recent stable Rust toolchain, and
+`cargo-pgrx` at the version pinned by this crate (`0.16.1`).
 
 ```bash
 # 1. pgvector must be installed in the target PostgreSQL (agentvec's opclasses
@@ -257,9 +258,9 @@ unprivileged user that owns `PGDATA`. See [`TESTING.md`](TESTING.md).
 | 15 | supported (CI) |
 | 14 | build-only: no `ReadStream` prefetch path |
 
-Requires [pgvector](https://github.com/pgvector/pgvector) 0.7 or newer for the
-`vector` type; the `agentvec` operator classes are bound to pgvector's type and
-operators at `CREATE EXTENSION` time.
+Requires [pgvector](https://github.com/pgvector/pgvector) for the `vector` type
+(developed and tested against 0.8.6); the `agentvec` operator classes are bound
+to pgvector's type and operators at `CREATE EXTENSION` time.
 
 ## Limitations
 
