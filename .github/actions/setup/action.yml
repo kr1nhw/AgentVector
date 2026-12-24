@@ -1,0 +1,77 @@
+name: "Set up PostgreSQL + pgvector + cargo-pgrx"
+description: >-
+  Installs PostgreSQL (with server headers and pgvector) from the PGDG apt
+  repository, the Rust toolchain, and cargo-pgrx at the requested version, then
+  registers the PostgreSQL build with pgrx.
+
+inputs:
+  pg-version:
+    description: "PostgreSQL major version (14-18)"
+    required: true
+  pgrx-version:
+    description: "cargo-pgrx version; must match the pgrx pin in agentvec/Cargo.toml"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install PostgreSQL ${{ inputs.pg-version }}, its server headers and pgvector
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y curl ca-certificates gnupg lsb-release
+        sudo install -d /usr/share/postgresql-common/pgdg
+        sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+          https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        sudo sh -c "echo \"deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
+          https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main\" \
+          > /etc/apt/sources.list.d/pgdg.list"
+        sudo apt-get update
+        sudo apt-get install -y \
+          postgresql-${{ inputs.pg-version }} \
+          postgresql-server-dev-${{ inputs.pg-version }} \
+          postgresql-${{ inputs.pg-version }}-pgvector \
+          build-essential pkg-config libssl-dev clang
+        /usr/lib/postgresql/${{ inputs.pg-version }}/bin/pg_config --version
+
+    - name: Let the runner install extensions into this PostgreSQL
+      shell: bash
+      # `cargo pgrx install` / `cargo pgrx test` copy the extension into the
+      # PostgreSQL's own lib and share directories, which the PGDG packages
+      # create root-owned.  Opening them up keeps the test run non-root, which
+      # is what pgrx's test framework wants (initdb refuses to run as root).
+      run: |
+        set -euo pipefail
+        sudo chmod -R a+w \
+          /usr/lib/postgresql/${{ inputs.pg-version }} \
+          /usr/share/postgresql/${{ inputs.pg-version }}
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy
+
+    - name: Cache cargo
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-pg${{ inputs.pg-version }}-${{ hashFiles('**/Cargo.lock') }}-v1
+
+    - name: Install cargo-pgrx ${{ inputs.pgrx-version }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v cargo-pgrx >/dev/null || ! cargo pgrx --version | grep -q "${{ inputs.pgrx-version }}"; then
+          cargo install --locked cargo-pgrx --version "${{ inputs.pgrx-version }}"
+        fi
+
+    - name: Register PostgreSQL ${{ inputs.pg-version }} with pgrx
+      shell: bash
+      run: |
+        set -euo pipefail
+        cargo pgrx init --pg${{ inputs.pg-version }} /usr/lib/postgresql/${{ inputs.pg-version }}/bin/pg_config
+        cat "$HOME/.pgrx/config.toml"

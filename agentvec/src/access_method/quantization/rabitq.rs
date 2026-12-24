@@ -84,7 +84,7 @@ pub fn fwht_inplace(values: &mut [f32]) {
     debug_assert!(values.len().is_power_of_two());
     let mut half = 1usize;
     if values.len() >= 4 {
-        for c in values.chunks_exact_mut(4) {
+        for c in values.as_chunks_mut::<4>().0.iter_mut() {
             let a0 = c[0] + c[1];
             let a1 = c[0] - c[1];
             let a2 = c[2] + c[3];

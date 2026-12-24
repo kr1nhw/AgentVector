@@ -82,11 +82,7 @@ impl RamSample {
 
 impl VectorSource for RamSample {
     fn len(&self) -> usize {
-        if self.dim == 0 {
-            0
-        } else {
-            self.rows.len() / self.dim
-        }
+        self.rows.len().checked_div(self.dim).unwrap_or(0)
     }
 
     fn dim(&self) -> usize {

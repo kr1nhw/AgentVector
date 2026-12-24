@@ -1,0 +1,11 @@
+[target.'cfg(target_os="macos")']
+# Postgres symbols won't be available until runtime
+rustflags = ["-Clink-arg=-Wl,-undefined,dynamic_lookup"]
+
+# The x86-64 distance kernels are AVX2/FMA and there is no scalar fallback
+# (see the `compile_error!` in src/access_method/distance/mod.rs).  Setting the
+# target feature here rather than in a caller's RUSTFLAGS means a plain
+# `cargo build` / `cargo pgrx install` / CI `cargo clippy` on an x86-64 host
+# produces a usable artifact instead of failing at compile time.
+[target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))']
+rustflags = ["-Ctarget-feature=+avx2,+fma"]

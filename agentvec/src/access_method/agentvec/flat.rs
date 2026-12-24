@@ -142,8 +142,8 @@ pub fn decode_vector_into(bytes: &[u8], out: &mut Vec<f32>) -> usize {
     );
     out.clear();
     out.reserve(vector_bytes.len() / 4);
-    for c in vector_bytes.chunks_exact(4) {
-        out.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+    for c in vector_bytes.as_chunks::<4>().0 {
+        out.push(f32::from_le_bytes(*c));
     }
     out.len()
 }

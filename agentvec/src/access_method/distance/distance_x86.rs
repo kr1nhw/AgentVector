@@ -189,8 +189,8 @@ unsafe fn f16x8_to_f32(h: core::arch::x86_64::__m128i) -> core::arch::x86_64::__
         let mut tmp = [0u8; 16];
         _mm_storeu_si128(tmp.as_mut_ptr().cast(), h);
         let mut out = [0.0f32; 8];
-        for (o, pair) in out.iter_mut().zip(tmp.chunks_exact(2)) {
-            *o = super::f16_to_f32(u16::from_le_bytes([pair[0], pair[1]]));
+        for (o, pair) in out.iter_mut().zip(tmp.as_chunks::<2>().0) {
+            *o = super::f16_to_f32(u16::from_le_bytes(*pair));
         }
         return _mm256_loadu_ps(out.as_ptr());
     }

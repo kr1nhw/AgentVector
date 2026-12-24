@@ -290,7 +290,7 @@ impl AgentVecMetaPage {
                 // Keep the largest ranges so the single-page meta item never
                 // overflows even if autovacuum is disabled indefinitely.
                 self.pending_free_ranges
-                    .sort_unstable_by(|a, b| b.num_blocks.cmp(&a.num_blocks));
+                    .sort_unstable_by_key(|r| std::cmp::Reverse(r.num_blocks));
                 self.pending_free_ranges.truncate(MAX_PENDING_FREE_RANGES);
                 self.pending_free_ranges
                     .sort_unstable_by_key(|r| r.start_block);
@@ -398,7 +398,7 @@ impl AgentVecMetaPage {
         if extents.len() > MAX_FREE_LIST_EXTENTS {
             // Keep the largest contiguous extents in the multi-block allocator
             // and donate the smallest surplus extents to PostgreSQL's FSM.
-            extents.sort_unstable_by(|a, b| b.num_blocks.cmp(&a.num_blocks));
+            extents.sort_unstable_by_key(|r| std::cmp::Reverse(r.num_blocks));
             for overflow in extents.drain(MAX_FREE_LIST_EXTENTS..) {
                 for i in 0..overflow.num_blocks {
                     fsm_blocks.push(overflow.start_block + i as pg_sys::BlockNumber);

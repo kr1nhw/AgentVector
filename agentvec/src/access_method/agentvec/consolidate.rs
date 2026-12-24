@@ -786,7 +786,7 @@ unsafe fn build_ivf_segment(
     let mut list_directory = IvfListDirectory::new(lists);
     for (list_id, (segments, count)) in per_list_segments
         .into_iter()
-        .zip(per_list_counts.into_iter())
+        .zip(per_list_counts)
         .enumerate()
     {
         if segments.is_empty() {

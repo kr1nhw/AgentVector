@@ -336,26 +336,31 @@ be globally dead.
 
 ### End-to-end gate suite
 
-The acceptance/adversarial suite starts its own throwaway PostgreSQL instance:
+The acceptance/adversarial suite runs from CI too (the `gates` job), against a
+throwaway instance whose PGDATA, socket directory and log it is handed:
 
 ```bash
-PSQL=$(which psql) PG_CTL=$(which pg_ctl) \
-PG_RUN_AS=$(whoami) PGDATA=/tmp/agentvec_pgdata PGPORT=55432 \
+# any user that owns PGDATA
+PSQL=$(which psql) PG_CTL=$(which pg_ctl) PG_RUN_AS=$(whoami) \
+PGDATA=/tmp/agentvec_pgdata PGHOST=/tmp PGPORT=55432 PGLOG=/tmp/agentvec_av.log \
 bash tests/agentvec_audit_gates.sh
 ```
 
-It must not be run as root (`initdb` refuses root); `PG_RUN_AS` names the
-unprivileged user that owns `PGDATA`. See [`TESTING.md`](TESTING.md).
+Run it as the user that owns `PGDATA`, or as root with `PG_RUN_AS` naming that
+user (`initdb` refuses to run as root). The instance must have
+`shared_preload_libraries = 'agentvec-0.1.0'` — the `UNLOGGED` crash-recovery
+gate restarts it, and a Neon compute additionally needs `neon_rmgr` in that
+list. See [`TESTING.md`](TESTING.md).
 
 ## Compatibility
 
 | PostgreSQL | Status |
 | --- | --- |
-| 18 | supported (CI) |
-| 17 | supported (CI) |
-| 16 | supported (CI) |
-| 15 | supported (CI) |
-| 14 | build-only: no `ReadStream` prefetch path |
+| 18 | supported — gated in CI (clippy + `cargo pgrx test`) |
+| 17 | supported — gated in CI (clippy + `cargo pgrx test` + the acceptance gates) |
+| 16 | compiles and tests in CI's non-blocking `compat` job |
+| 15 | compiles and tests in CI's non-blocking `compat` job |
+| 14 | compiles and tests in CI's non-blocking `compat` job; no `ReadStream` prefetch path |
 
 Two build targets, described in [Two build targets: portable and
 Neon](#two-build-targets-portable-and-neon): **portable** (vanilla PostgreSQL

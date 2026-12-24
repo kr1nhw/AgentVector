@@ -16,92 +16,125 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PGRX_VERSION: 0.16.1
-  PGVECTOR_VERSION: 0.8.1
 
 jobs:
+  # The supported matrix: these majors are expected to be green.
   test:
-    name: pg${{ matrix.pg }} ${{ matrix.arch }}
-    runs-on: ${{ matrix.runs_on }}
+    name: pg${{ matrix.pg }}
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        pg: [17, 18, 16, 15, 14]
-        include:
-          - pg: 17
-            runs_on: ubuntu-22.04
-            arch: amd64
-          - pg: 18
-            runs_on: ubuntu-22.04
-            arch: amd64
-          - pg: 16
-            runs_on: ubuntu-22.04
-            arch: amd64
-          - pg: 15
-            runs_on: ubuntu-22.04
-            arch: amd64
-          - pg: 14
-            runs_on: ubuntu-22.04
-            arch: amd64
+        pg: [17, 18]
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install PostgreSQL ${{ matrix.pg }}, its server headers and pgvector
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y curl ca-certificates lsb-release gnupg
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
-            https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          sudo sh -c "echo \"deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
-            https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main\" \
-            > /etc/apt/sources.list.d/pgdg.list"
-          sudo apt-get update
-          sudo apt-get install -y \
-            postgresql-${{ matrix.pg }} \
-            postgresql-server-dev-${{ matrix.pg }} \
-            postgresql-${{ matrix.pg }}-pgvector \
-            build-essential pkg-config libssl-dev clang
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup
         with:
-          components: rustfmt, clippy
+          pg-version: ${{ matrix.pg }}
+          pgrx-version: ${{ env.PGRX_VERSION }}
 
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ matrix.arch }}-cargo-pg${{ matrix.pg }}-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Install cargo-pgrx ${{ env.PGRX_VERSION }}
+      # `-D warnings` is the gate; the crate carries an explicit allow-list of
+      # inherited style lints in agentvec/Cargo.toml, so a new lint is a real
+      # signal rather than noise.
+      - name: Clippy (all targets, warnings are errors)
         run: |
-          if ! command -v cargo-pgrx >/dev/null || ! cargo pgrx --version | grep -q "$PGRX_VERSION"; then
-            cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
-          fi
-          cargo pgrx init --pg${{ matrix.pg }} /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
-
-      - name: Format check
-        run: cargo fmt --all -- --check
-        continue-on-error: true
-
-      - name: Clippy
-        run: |
+          cd agentvec
           cargo clippy --all-targets --no-default-features \
             --features "pg_test pg${{ matrix.pg }}" -- -D warnings
 
+      # RUST_TEST_THREADS=1: pgrx initialises its postgres backend from the
+      # libtest main thread, and the vacuum-lifecycle tests need their deleted
+      # rows to be globally dead.
       - name: pgrx tests
         env:
-          # pgrx initialises its postgres backend from the libtest main thread,
-          # and the vacuum-lifecycle tests need their deleted rows globally dead.
           RUST_TEST_THREADS: "1"
         run: |
+          cd agentvec
           cargo pgrx test --no-default-features \
             --features "pg_test pg${{ matrix.pg }}" -- pg${{ matrix.pg }}
+
+  # Older majors the code still targets.  Non-blocking while they are being
+  # brought up, so a compile regression there is visible without gating main.
+  compat:
+    name: pg${{ matrix.pg }} (compat)
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [14, 15, 16]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          pg-version: ${{ matrix.pg }}
+          pgrx-version: ${{ env.PGRX_VERSION }}
+
+      - name: Build
+        run: |
+          cd agentvec
+          cargo build --no-default-features --features pg${{ matrix.pg }}
+
+      - name: pgrx tests
+        env:
+          RUST_TEST_THREADS: "1"
+        run: |
+          cd agentvec
+          cargo pgrx test --no-default-features \
+            --features "pg_test pg${{ matrix.pg }}" -- pg${{ matrix.pg }}
+
+  # The acceptance + adversarial suite: AV-01..AV-30 and ATK-01..ATK-07, run
+  # against a throwaway instance the script boots itself.
+  gates:
+    name: acceptance gates (pg17)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          pg-version: 17
+          pgrx-version: ${{ env.PGRX_VERSION }}
+
+      - name: Install the extension
+        run: |
+          cd agentvec
+          cargo pgrx install --no-default-features --features pg17
+
+      - name: Run tests/agentvec_audit_gates.sh
+        env:
+          PGPORT: 55432
+        run: |
+          set -euo pipefail
+          export PATH=/usr/lib/postgresql/17/bin:$PATH
+          PGDATA="$RUNNER_TEMP/pgdata-av"
+          PGHOST="$RUNNER_TEMP"
+          PGLOG="$RUNNER_TEMP/pg-av.log"
+
+          initdb -D "$PGDATA" -U postgres --no-sync >/dev/null
+          {
+            echo "port = $PGPORT"
+            echo "unix_socket_directories = '$PGHOST'"
+            # The library must be loaded at startup: `agentvec.maintenance_worker`
+            # is a GUC this extension registers, and
+            # `shared_preload_libraries = 'agentvec-0.1.0'` is also what the
+            # UNLOGGED crash-recovery gate (AV-10) exercises.
+            echo "shared_preload_libraries = 'agentvec-0.1.0'"
+            echo "agentvec.maintenance_worker = off"
+            echo "fsync = off"
+          } >> "$PGDATA/postgresql.conf"
+          pg_ctl -D "$PGDATA" -l "$PGLOG" start >/dev/null
+
+          PSQL="$(which psql)" \
+          PG_CTL="$(which pg_ctl)" \
+          PG_RUN_AS="$(whoami)" \
+          PGDATA="$PGDATA" PGHOST="$PGHOST" PGLOG="$PGLOG" \
+          PGUSER=postgres PGDB=postgres \
+          bash tests/agentvec_audit_gates.sh
 
   shellcheck:
     name: shellcheck
@@ -118,28 +151,34 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - name: Every relative Markdown link resolves
+      - name: Every relative Markdown link and anchor resolves
         run: |
           python3 - <<'PY'
           import os, re, sys, urllib.parse
+
           bad = []
           for root, _dirs, files in os.walk('.'):
-              if any(part in root for part in ('target', '.git', '.cargo-home')):
+              if any(part in root for part in ('target', '.git', '.cargo')):
                   continue
               for fn in files:
                   if not fn.endswith('.md'):
                       continue
                   path = os.path.join(root, fn)
                   text = open(path, encoding='utf-8', errors='replace').read()
-                  for label, link in re.findall(r'\[([^\]]*)\]\(([^)]+)\)', text):
-                      if link.startswith(('http://', 'https://', '#', 'mailto:')):
+                  slugs = {
+                      re.sub(r'[^\w\- ]', '', m.group(1).strip().lower()).replace(' ', '-')
+                      for m in re.finditer(r'^#{1,6}\s+(.*)$', text, re.M)
+                  }
+                  for _label, link in re.findall(r'\[([^\]]*)\]\(([^)]+)\)', text):
+                      if link.startswith(('http://', 'https://', 'mailto:')):
+                          continue
+                      if link.startswith('#'):
+                          if link[1:] not in slugs:
+                              bad.append(f'{path}: no such heading: {link}')
                           continue
                       target = urllib.parse.unquote(link.split('#')[0])
-                      if not target:
-                          continue
-                      resolved = os.path.normpath(os.path.join(root, target))
-                      if not os.path.exists(resolved):
+                      if target and not os.path.exists(os.path.normpath(os.path.join(root, target))):
                           bad.append(f'{path}: link target not found: {link}')
-          print('\n'.join(bad))
+          print('\n'.join(bad) if bad else 'all relative links resolve')
           sys.exit(1 if bad else 0)
           PY

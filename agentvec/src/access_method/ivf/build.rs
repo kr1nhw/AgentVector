@@ -224,7 +224,7 @@ impl AssignState {
 
         let mut tids = std::mem::take(&mut self.pending_tids);
         self.pending_vecs.clear();
-        for (&tid, (list_id, code)) in tids.iter().zip(assigned.into_iter()) {
+        for (&tid, (list_id, code)) in tids.iter().zip(assigned) {
             self.push_entry(list_id, IvfEntry::new(tid, code));
         }
         tids.clear();

@@ -428,15 +428,14 @@ impl Codec {
         debug_assert_eq!(out.len(), self.dim);
         match self.precision {
             HnswPrecision::Plain => {
-                for (d, chunk) in bytes.chunks_exact(4).enumerate() {
-                    out[d] = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                for (d, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+                    out[d] = f32::from_le_bytes(*chunk);
                 }
             }
             HnswPrecision::IeeeFp16 => {
-                for (d, chunk) in bytes.chunks_exact(2).enumerate() {
-                    out[d] = crate::access_method::distance::f16_to_f32(u16::from_le_bytes([
-                        chunk[0], chunk[1],
-                    ]));
+                for (d, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
+                    out[d] =
+                        crate::access_method::distance::f16_to_f32(u16::from_le_bytes(*chunk));
                 }
             }
             HnswPrecision::IeeeFp8 => {
@@ -455,8 +454,8 @@ impl Codec {
                 }
             }
             HnswPrecision::Sq16Fixed => {
-                for (d, chunk) in bytes.chunks_exact(2).enumerate() {
-                    out[d] = u16::from_le_bytes([chunk[0], chunk[1]]) as f32 * SQ16_FIXED_SCALE;
+                for (d, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
+                    out[d] = u16::from_le_bytes(*chunk) as f32 * SQ16_FIXED_SCALE;
                 }
             }
         }

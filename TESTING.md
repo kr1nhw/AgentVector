@@ -78,16 +78,25 @@ PSQL=/path/to/psql \
 PG_CTL=/path/to/pg_ctl \
 PG_RUN_AS=$(whoami) \
 PGDATA=/tmp/agentvec_pgdata \
+PGHOST=/tmp \
 PGPORT=55432 \
+PGLOG=/tmp/agentvec_av.log \
 bash tests/agentvec_audit_gates.sh
 ```
 
 Notes:
 
-* The script must not run as root; `PG_RUN_AS` names the unprivileged user whose
-  `su` shell runs `initdb`/`pg_ctl` for `PGDATA`.
+* The script expects a PostgreSQL *already running* at `PGHOST:PGPORT`, owned by
+  the user that runs the suite.  Run it as that user, or as root with
+  `PG_RUN_AS` naming them (then `pg_ctl` is invoked through `su`, which is the
+  form the suite was originally written for).
+* The instance must have `shared_preload_libraries = 'agentvec-0.1.0'`: the
+  `UNLOGGED` crash-recovery gate (AV-10) restarts it with `-m immediate`.  On a
+  Neon compute the list must also contain `neon_rmgr`, because the fork's
+  recovery needs its own resource manager.
 * `PGDATA`, `PGPORT`, `PGHOST` and `PGLOG` default to `/tmp` paths and can be
   overridden.
+* CI runs this suite as the `gates` job (PostgreSQL 17, vanilla).
 * It also greps the server log for relcache reference leaks, unreleased buffer
   pins and corruption errors, and fails the run if any appear.
 
