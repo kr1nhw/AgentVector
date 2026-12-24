@@ -179,40 +179,92 @@ aarch64 (PG 17.5 and 18); the Neon rows on x86-64 PG 17.5.
 | Neon fork, PG 17.5 | `cargo pgrx test --features "pg_test pg17 neon"` | **168 passed, 0 failed, 1 ignored** |
 | Neon fork, PG 17.5, release build | `tests/agentvec_audit_gates.sh` | **22/22 gates** — `AV-01`…`AV-30`, `ATK-01`…`ATK-07`, zero relcache/buffer leaks |
 
-The adversarial gates are the informative half: 2 000 nested-loop `LATERAL`
-rescans inside one query grow the backend by **140 kB**; a 512-dim × 512-list
-consolidation under `maintenance_work_mem = 1 MB` keeps in-transaction contexts
-at **40 960 B**; a 2 047-centroid router build at **8 192 B**; 400 caught
-`NaN`/`Infinity` unwind exceptions leak **4 kB** and no buffers; an `UNLOGGED`
-index recovers empty after an immediate crash and accepts new inserts.
+The adversarial gates attack the memory bounds from the outside — nested-loop
+rescans, `work_mem`-starved probes, a 1 MiB centroid cache under multi-index
+thrash, a crash in the middle of an `UNLOGGED` index — and their measurements
+are in [Memory](#memory) below.
 
 **On a disaggregated Neon compute** (Cohere 768-d, squared L2, `LIMIT 100`,
-single client, index built with `ivf_lists ≈ √rows`):
+index built with `ivf_lists ≈ √rows`).  Recall is against exact ground truth —
+50 queries for 10 k and 100 k, 20 for 1 M:
 
-| rows | index | bytes/row | bulk build | recall@100 | p50 |
+| rows | index | bytes/row | bulk build | probes → recall@100 | margin-safe point |
 | --- | --- | --- | --- | --- | --- |
-| 10 k | 4.3 MB | 455 | 6.8 s @ 1 CU | 0.917 @ probes 16 | 3.0–3.3 ms @ ≥1 CU |
-| 100 k | 23.1 MB | 243 | 56.9 s @ 2 CU | 0.971 @ probes 32 | 6.1–6.6 ms @ ≥1 CU |
-| 1 M | 169.7 MB | 178 | 540.6 s @ 4 CU | 0.8925 @ probes 32 | 16.2 ms @ 4 CU |
+| 10 k | 4.3 MB | 455 | 6.8 s @ 1 CU | 16 → 0.893 · 24 → 0.965 · **32 → 0.992** · 48 → 0.998 | **32 probes** |
+| 100 k | 23.1 MB | 243 | 56.9 s @ 2 CU | 8 → 0.741 · 16 → 0.865 · 24 → 0.921 · 32 → 0.957 · **48 → 0.986** | **48 probes** |
+| 1 M | 169.7 MB | 178 | 540.6 s @ 4 CU | 32 → 0.944 · **64 → 0.9835** · 128 → 0.9945 · 256 → 0.995 | **64 probes** |
+
+`recall@100 ≥ 0.95` — the acceptance gate — is reached at 24 / 32 / 64 probes
+for 10 k / 100 k / 1 M.  One step above that is the operating point the bold
+cell reports: **0.9835–0.992 recall@100** on all three sizes.
+
+#### Storage
+
+What the index takes on disk, against the heap it indexes.  Bytes per row
+*fall* with size: the 1-bit RaBitQ code (96 B at 768 d, padded to
+1024 → 128 B) dominates at small N while the per-row TID/sum terms and the
+32-row SoA padding amortise at large N.
+
+| rows | index | bytes/row | raw heap | index ÷ heap |
+| --- | --- | --- | --- | --- |
+| 10 k | 4.3 MB | 455 | 30 MB | ~7× smaller |
+| 100 k | 23.1 MB | 243 | 302 MB | ~13× smaller |
+| 1 M | 169.7 MB | 178 | 4 029 MB | ~24× smaller |
+| 10 M | 1.41 GiB | ~151 | ~30.7 GB of raw vectors | ~20× smaller |
+
+The 10 M index builds in 2 969 s on 8 CU, holds recall@100 = 0.985 at 64 probes,
+and fits inside that shape's 4 GiB `shared_buffers` (100% L0 hit); the 1 M index
+fits 512 MB but not the 8 MB a 0.25 CU pod gets, which is why that shape falls
+back to pageserver round-trips.
+
+#### Memory
+
+Both sides are bounded by settings you already tune, and the bounds are gated:
+
+* **Builds** are held to `maintenance_work_mem`: Pass‑2 IVF accumulation takes at
+  most half of it, and the 32-row SoA transpose is ≤ 4 MiB.  A 100 k × 1024-d
+  build under a 512 MiB pod peaks at **21 MB** anonymous RSS — it used to be
+  OOM-killed at 50 000 rows with 321 MB — and a 512-dim × 512-list consolidation
+  under `maintenance_work_mem = 1 MB` keeps in-transaction contexts at **40 960 B**.
+  A 1 M Cohere build peaks at ~8 GiB, so 10 M needs a ≥ 96 GiB shape or an
+  out-of-pod build.
+* **Queries** are held to `work_mem` (or `agentvec.max_scan_candidates`): at
+  `work_mem = 64 kB` an 8 000-row full probe is bounded to 4 096 candidates, and
+  `agentvec.max_scan_candidates = 512` bounds it to 512.  The per-backend
+  centroid page cache is a byte-budgeted LRU, `agentvec.centroid_cache_mb`
+  (32 MiB default; 1 MiB survives 120 multi-index thrash scans).
+* **Nothing leaks.** 2 000 nested-loop `LATERAL` rescans inside one query grow
+  the backend by **140 kB**; 400 caught `NaN`/`Infinity` unwind exceptions leak
+  **4 kB** and no buffers; the router build for 2 047 centroids stays at 8 192 B
+  of in-transaction context.
+
+#### Cost at the gate point
+
+Single client unless noted:
+
+| rows | gate probes | p50 @ 8 CU | p95 @ 8 CU | QPS, 8 clients | smallest usable CU |
+| --- | --- | --- | --- | --- | --- |
+| 10 k | 24 | 3.3 ms | 3.8 ms | 1 744 | 1 CU (3.4 ms); 0.25 CU throttles at ≥4 clients |
+| 100 k | 32 | 6.8 ms | 8.1 ms | 805 (868 @ 4 CU) | 1 CU single-client; 4 CU under concurrency |
+| 1 M | 64 | 25.9 ms | 37.1 ms | 246 (255 @ 4 CU) | 4 CU — 1 CU degrades to 199 ms at 8 clients |
 
 Three findings from those runs shaped the design, and are worth knowing before
 sizing a deployment:
 
 * **A single query is one core of work.** Latency is flat from 1 CU to 8 CU for
-  10 k and 100 k rows: extra compute buys throughput, not per-query latency.
-  Throughput saturates at 4 CU (782 QPS at 4 CU vs 751 at 8 CU on 100 k rows),
-  while 0.25 CU is ~25× behind — at that size the pod's local file cache cannot
-  hold the index (`shared_buffers` is 8 MB at 0.25 CU).
-* **The tail is where small pods lose.** At 1 M rows p95 is 461 ms at 0.25 CU
-  against 11 ms at 8 CU for the same p50 band: the index does not fit, so rerank
-  heap reads fall back to pageserver round-trips.
+  10 k and 100 k rows (3.4 ms at both for 10 k): extra compute buys throughput,
+  not per-query latency.  Throughput saturates at 4 CU — 868 QPS at 4 CU vs 805
+  at 8 CU on 100 k rows — while 0.25 CU delivers ~30× less of it (26 QPS),
+  because at that size the pod's local file cache cannot hold the index
+  (`shared_buffers` is 8 MB at 0.25 CU).
+* **The tail is where small pods lose.** At 1 M rows the gate point holds
+  p95 37 ms at 8 CU but 475 ms at 0.25 CU: the index does not fit, so rerank
+  heap reads fall back to pageserver round-trips.  Each query also costs 26–28 ms
+  of CPU there, which a 1 CU pod cannot absorb at concurrency (97% of CFS
+  periods throttled at 8 clients).
 * **The bulk build is single-threaded.** The 1 M build used 0.71 cores of the 4
   available — `max_parallel_maintenance_workers` does not apply to this access
   method yet, which is the cheapest remaining build-time lever.
-
-Reaching the 0.95 recall target at 1 M rows takes ~64–128 probes (0.9835 at
-probes 64), where each query costs 26–28 ms of CPU; a 1 CU pod throttles on 97%
-of periods at 8 clients.
 
 Full records — every cell of the matrix, the perf profiles behind the
 bound-driven rerank, and the Neon fetch/rerank plan — are in [`docs/`](docs/).
