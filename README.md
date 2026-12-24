@@ -3,6 +3,7 @@
 [![License: PostgreSQL](https://img.shields.io/badge/license-PostgreSQL-blue.svg)](LICENSE)
 [![CI](https://github.com/kr1nhw/AgentVector/actions/workflows/ci.yml/badge.svg)](https://github.com/kr1nhw/AgentVector/actions/workflows/ci.yml)
 [![PostgreSQL 14–18](https://img.shields.io/badge/PostgreSQL-14--18-336791.svg)](https://www.postgresql.org)
+[![Targets: portable + Neon](https://img.shields.io/badge/targets-portable%20%2B%20Neon-00e599.svg)](#two-build-targets-portable-and-neon)
 [![Built with pgrx](https://img.shields.io/badge/built%20with-pgrx-0.16.1-orange.svg)](https://github.com/pgcentralfoundation/pgrx)
 
 `agentvec` is a PostgreSQL index access method for approximate nearest-neighbour
@@ -97,12 +98,9 @@ cargo pgrx install --release --no-default-features --features pg17
 > `RUSTFLAGS="-C target-feature=+avx2,+fma"` if your build environment does not
 > pass `-C target-cpu=native`.
 
-> **Building for Neon.** Neon's PostgreSQL fork changes the fmgr ABI, so the
-> library must be compiled against that fork's headers:
-> `cargo pgrx init --pg17 <neon-pg_config>` and then
-> `cargo pgrx install --no-default-features --features pg17,neon`. The crate
-> checks the ABI at build time on both sides and refuses to produce an artifact
-> that would fail with "magic block mismatch" when loaded.
+> **Building for Neon.** Neon's PostgreSQL fork is a separate build target, not
+> a flag on the portable one — see [Two build targets: portable and
+> Neon](#two-build-targets-portable-and-neon) below.
 
 ### Enabling the extension
 
@@ -117,6 +115,107 @@ For `UNLOGGED` tables to be crash-recoverable, add the library to
 ```ini
 shared_preload_libraries = 'agentvec-0.1.0'
 ```
+
+## Two build targets: portable and Neon
+
+The access method builds for two deliberately different servers, and the
+difference is not cosmetic: Neon's PostgreSQL fork changes the fmgr ABI, the
+`smgropen()` signature, and what a bulk index build may do to the storage layer.
+
+|  | **Portable** | **Neon** |
+| --- | --- | --- |
+| Feature flag | `--features pg17` (the default) | `--features pg17,neon` |
+| Server | vanilla PostgreSQL 14–18 | Neon's PostgreSQL fork |
+| fmgr ABI | `PostgreSQL` | `Neon Postgres` |
+| `smgropen()` | two arguments | three (adds `relpersistence`) |
+| Bulk `CREATE INDEX` | pages written and WAL-logged directly | wrapped in `smgr_start_unlogged_build` → `smgr_finish_unlogged_build_phase_1` → `log_newpage_range` → `smgr_end_unlogged_build` |
+| Rerank lookahead | PostgreSQL 17/18 `ReadStream` (`agentvec.rerank_read_stream`) | the same code path |
+| `UNLOGGED` index recovery | ordinary | needs `neon_rmgr` preloaded alongside `agentvec-0.1.0` |
+
+**Why the Neon build differs.** A bulk build here writes whole pages straight to
+the relation, bypassing the path Neon's storage layer uses to assign per-page
+LSNs. Those pages land at LSN 0, and the next checkpoint aborts the whole
+compute:
+
+```text
+PANIC: [NEON_SMGR] Page 174 of relation 1663/16389/16910.0 is evicted with zero LSN
+```
+
+`--features neon` routes every build (`ambuild`, `ambuildempty`,
+`build_embedded_region`, `build_region`) through the fork's unlogged-build hooks
+in `access_method/neon_build.rs`, so the finished fork is handed over as one
+logged range instead. On vanilla PostgreSQL that module is not compiled and the
+build path is unchanged.
+
+Prefetching was the other Neon-specific hazard: `PrefetchBuffer` on a compute
+that had just written zero-LSN pages could evict them, so the rerank path no
+longer uses it — lookahead goes through PostgreSQL 17/18 `ReadStream` on *both*
+targets, which is why a Neon compute is no longer a special case for query
+latency.
+
+The two targets cannot be mixed up by accident. `src/lib.rs` asserts the ABI at
+build time in both directions (a fork-built artifact is refused for a vanilla
+target and vice versa), and `agentvec_build_info()` reports after the fact what
+an installed `.so` was built for and what it is running on:
+
+```sql
+SELECT * FROM agentvec_build_info();
+--  version            | 0.1.0         |
+--  built_for_postgres | 170005        |
+--  server_postgres    | 170005        |
+--  abi                | Neon Postgres | fork
+--  neon_feature       | true          |
+--  target             | x86_64-linux  |
+```
+
+### Measured results
+
+**Validation.** Both targets are gated. The portable row is measured on
+aarch64 (PG 17.5 and 18); the Neon rows on x86-64 PG 17.5.
+
+| Target | Suite | Result |
+| --- | --- | --- |
+| Portable (vanilla), PG 17.5 and 18 | `cargo build`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` | clean build, zero warnings, 128 pure-Rust unit tests pass |
+| Neon fork, PG 17.5 | `cargo pgrx test --features "pg_test pg17 neon"` | **168 passed, 0 failed, 1 ignored** |
+| Neon fork, PG 17.5, release build | `tests/agentvec_audit_gates.sh` | **22/22 gates** — `AV-01`…`AV-30`, `ATK-01`…`ATK-07`, zero relcache/buffer leaks |
+
+The adversarial gates are the informative half: 2 000 nested-loop `LATERAL`
+rescans inside one query grow the backend by **140 kB**; a 512-dim × 512-list
+consolidation under `maintenance_work_mem = 1 MB` keeps in-transaction contexts
+at **40 960 B**; a 2 047-centroid router build at **8 192 B**; 400 caught
+`NaN`/`Infinity` unwind exceptions leak **4 kB** and no buffers; an `UNLOGGED`
+index recovers empty after an immediate crash and accepts new inserts.
+
+**On a disaggregated Neon compute** (Cohere 768-d, squared L2, `LIMIT 100`,
+single client, index built with `ivf_lists ≈ √rows`):
+
+| rows | index | bytes/row | bulk build | recall@100 | p50 |
+| --- | --- | --- | --- | --- | --- |
+| 10 k | 4.3 MB | 455 | 6.8 s @ 1 CU | 0.917 @ probes 16 | 3.0–3.3 ms @ ≥1 CU |
+| 100 k | 23.1 MB | 243 | 56.9 s @ 2 CU | 0.971 @ probes 32 | 6.1–6.6 ms @ ≥1 CU |
+| 1 M | 169.7 MB | 178 | 540.6 s @ 4 CU | 0.8925 @ probes 32 | 16.2 ms @ 4 CU |
+
+Three findings from those runs shaped the design, and are worth knowing before
+sizing a deployment:
+
+* **A single query is one core of work.** Latency is flat from 1 CU to 8 CU for
+  10 k and 100 k rows: extra compute buys throughput, not per-query latency.
+  Throughput saturates at 4 CU (782 QPS at 4 CU vs 751 at 8 CU on 100 k rows),
+  while 0.25 CU is ~25× behind — at that size the pod's local file cache cannot
+  hold the index (`shared_buffers` is 8 MB at 0.25 CU).
+* **The tail is where small pods lose.** At 1 M rows p95 is 461 ms at 0.25 CU
+  against 11 ms at 8 CU for the same p50 band: the index does not fit, so rerank
+  heap reads fall back to pageserver round-trips.
+* **The bulk build is single-threaded.** The 1 M build used 0.71 cores of the 4
+  available — `max_parallel_maintenance_workers` does not apply to this access
+  method yet, which is the cheapest remaining build-time lever.
+
+Reaching the 0.95 recall target at 1 M rows takes ~64–128 probes (0.9835 at
+probes 64), where each query costs 26–28 ms of CPU; a 1 CU pod throttles on 97%
+of periods at 8 clients.
+
+Full records — every cell of the matrix, the perf profiles behind the
+bound-driven rerank, and the Neon fetch/rerank plan — are in [`docs/`](docs/).
 
 ## Usage
 
@@ -257,6 +356,10 @@ unprivileged user that owns `PGDATA`. See [`TESTING.md`](TESTING.md).
 | 16 | supported (CI) |
 | 15 | supported (CI) |
 | 14 | build-only: no `ReadStream` prefetch path |
+
+Two build targets, described in [Two build targets: portable and
+Neon](#two-build-targets-portable-and-neon): **portable** (vanilla PostgreSQL
+14–18) and **Neon** (`--features pgNN,neon`, Neon's PostgreSQL fork).
 
 Requires [pgvector](https://github.com/pgvector/pgvector) for the `vector` type
 (developed and tested against 0.8.6); the `agentvec` operator classes are bound
